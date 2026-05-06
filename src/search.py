@@ -21,11 +21,19 @@ class SearchEngine:
         self.index = self.indexer.build(documents)
         self.save_index()
 
-    def load_index(self) -> None:
-        with self.index_file.open("r", encoding="utf-8") as handle:
-            raw_data = json.load(handle)
+    def load_index(self) -> bool:
+        if not self.index_file.exists():
+            print(f"Error: Index file '{self.index_file}' not found. Please run 'build' first.")
+            return False
 
-        self.index = self.indexer.from_serializable(raw_data)
+        try:
+            with self.index_file.open("r", encoding="utf-8") as handle:
+                raw_data = json.load(handle)
+            self.index = self.indexer.from_serializable(raw_data)
+            return True
+        except (json.JSONDecodeError, OSError) as e:
+            print(f"Error: Failed to load index from '{self.index_file}': {e}")
+            return False
 
     def save_index(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

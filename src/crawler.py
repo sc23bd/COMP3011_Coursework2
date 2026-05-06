@@ -38,7 +38,15 @@ class Crawler:
                     time.sleep(wait_time)
 
             self.logger.info("Fetching %s", url)
-            html = self.fetch(url)
+            
+            try:
+                html = self.fetch(url)
+            except requests.exceptions.RequestException as e:
+                self.logger.error("Failed to fetch %s: %s", url, e)
+                last_request_time = time.time()
+                visited.add(url)
+                continue
+                
             last_request_time = time.time()
             visited.add(url)
 

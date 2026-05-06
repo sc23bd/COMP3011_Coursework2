@@ -22,12 +22,15 @@ def main(argv: list[str] | None = None) -> int:
     if command == "build":
         engine.build_index()
     elif command == "load":
-        engine.load_index()
+        if not engine.load_index():
+            return 1
     elif command == "print" and len(args) > 1:
-        engine.load_index()
+        if not engine.load_index():
+            return 1
         engine.print_term(" ".join(args[1:]))
     elif command == "find" and len(args) > 1:
-        engine.load_index()
+        if not engine.load_index():
+            return 1
         results = engine.find_query(" ".join(args[1:]))
         for result in results:
             print(result)
@@ -69,13 +72,19 @@ def run_interactive(engine: SearchEngine) -> int:
             print("Index built.")
             continue
         if command == "load":
-            engine.load_index()
-            print("Index loaded.")
+            if engine.load_index():
+                print("Index loaded.")
             continue
         if command == "print" and len(parts) > 1:
+            if not engine.index:
+                print("Error: Index is empty. Please run 'load' or 'build' first.")
+                continue
             engine.print_term(" ".join(parts[1:]))
             continue
         if command == "find" and len(parts) > 1:
+            if not engine.index:
+                print("Error: Index is empty. Please run 'load' or 'build' first.")
+                continue
             results = engine.find_query(" ".join(parts[1:]))
             if results:
                 for result in results:
