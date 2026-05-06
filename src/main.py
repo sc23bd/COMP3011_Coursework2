@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import logging
+import shlex
 import sys
 
-from src.search import SearchEngine
+from search import SearchEngine
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
+
     engine = SearchEngine()
 
     if not args:
-        print("Usage: build | load | print <term> | find <query>")
-        return 1
+        return run_interactive(engine)
 
     command = args[0]
 
@@ -32,6 +36,55 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     return 0
+
+
+def run_interactive(engine: SearchEngine) -> int:
+    print("Interactive mode. Commands: build, load, print <term>, find <query>, help, exit")
+
+    while True:
+        try:
+            raw = input("> ").strip()
+        except EOFError:
+            print()
+            return 0
+
+        if not raw:
+            continue
+
+        try:
+            parts = shlex.split(raw)
+        except ValueError as exc:
+            print(f"Invalid command: {exc}")
+            continue
+
+        command = parts[0]
+
+        if command in {"exit", "quit"}:
+            return 0
+        if command == "help":
+            print("Commands: build, load, print <term>, find <query>, help, exit")
+            continue
+        if command == "build":
+            engine.build_index()
+            print("Index built.")
+            continue
+        if command == "load":
+            engine.load_index()
+            print("Index loaded.")
+            continue
+        if command == "print" and len(parts) > 1:
+            engine.print_term(" ".join(parts[1:]))
+            continue
+        if command == "find" and len(parts) > 1:
+            results = engine.find_query(" ".join(parts[1:]))
+            if results:
+                for result in results:
+                    print(result)
+            else:
+                print("No matches found.")
+            continue
+
+        print("Unknown command. Type 'help' for usage.")
 
 
 if __name__ == "__main__":
