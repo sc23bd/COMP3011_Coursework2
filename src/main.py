@@ -8,6 +8,18 @@ from search import SearchEngine
 
 
 def main(argv: list[str] | None = None) -> int:
+    """
+    Entry point for the search engine CLI.
+
+    Parses command line arguments to execute single commands or launches
+    the interactive shell if no arguments are provided.
+
+    Args:
+        argv: Optional list of string arguments (defaults to sys.argv[1:]).
+
+    Returns:
+        Exit status code (0 for success, 1 for error).
+    """
     args = sys.argv[1:] if argv is None else argv
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
@@ -42,6 +54,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_interactive(engine: SearchEngine) -> int:
+    """
+    Runs the search engine in an interactive Read-Eval-Print Loop (REPL).
+
+    Allows users to input multiple commands sequentially without restarting
+    the application. Handles 'build', 'load', 'print', 'find', and 'help'.
+
+    Args:
+        engine: The initialized SearchEngine instance.
+
+    Returns:
+        Exit status code (always 0 upon graceful exit).
+    """
     print("Interactive mode. Commands: build, load, print <term>, find <query>, help, exit")
 
     while True:

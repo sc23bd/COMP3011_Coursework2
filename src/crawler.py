@@ -13,11 +13,33 @@ from indexer import PageDocument
 
 @dataclass(slots=True)
 class Crawler:
+    """
+    A polite web crawler designed to extract text and links from HTML pages.
+
+    The crawler enforces a politeness window between requests to avoid
+    overwhelming the target server. It restricts its crawling to the domain
+    of the `start_url` provided.
+
+    Attributes:
+        start_url: The initial URL to begin crawling from.
+        politeness_window_seconds: The minimum time in seconds to wait between HTTP requests.
+        logger: A standard Python logger instance for tracking crawl progress.
+    """
     start_url: str = "https://quotes.toscrape.com/"
     politeness_window_seconds: int = 6
     logger: logging.Logger = logging.getLogger(__name__)
 
     def crawl(self) -> list[PageDocument]:
+        """
+        Executes the crawling process starting from `start_url`.
+
+        Maintains a queue of URLs to visit and a set of visited URLs to prevent
+        infinite loops. Adheres to the politeness window. Exceptions during
+        HTTP requests are caught and logged without aborting the crawl.
+
+        Returns:
+            A list of parsed PageDocument instances representing the crawled site.
+        """
         visited: set[str] = set()
         queue: list[str] = [self.start_url]
         documents: list[PageDocument] = []
@@ -71,11 +93,37 @@ class Crawler:
         return documents
 
     def fetch(self, url: str) -> str:
+        """
+        Fetches the raw HTML text from the specified URL.
+
+        Args:
+            url: The absolute HTTP/HTTPS URL to fetch.
+
+        Returns:
+            The raw HTML content as a string.
+
+        Raises:
+            requests.exceptions.RequestException: If the network request fails
+                (e.g., timeout, 404 Not Found).
+        """
         response = requests.get(url, timeout=30)
         response.raise_for_status()
         return response.text
 
     def extract_links(self, html: str, base_url: str) -> list[str]:
+        """
+        Extracts valid, internal, absolute URLs from anchor tags in the HTML.
+
+        Filters out empty links, anchors ('#'), mailto links, and external domains.
+
+        Args:
+            html: The raw HTML content to parse.
+            base_url: The URL of the page the HTML belongs to, used for resolving
+                relative links.
+
+        Returns:
+            A list of unique absolute URLs discovered in the HTML.
+        """
         soup = BeautifulSoup(html, "html.parser")
         links: list[str] = []
         base_domain = urlparse(self.start_url).netloc
@@ -104,6 +152,18 @@ class Crawler:
         return links
 
     def extract_text(self, html: str) -> str:
+        """
+        Extracts visible textual content from HTML.
+
+        Removes unreadable elements like scripts and styles. Prioritizes the
+        'div.container' element if present, falling back to the body or full DOM.
+
+        Args:
+            html: The raw HTML content to parse.
+
+        Returns:
+            A cleaned string containing only the extracted text.
+        """
         soup = BeautifulSoup(html, "html.parser")
 
         for element in soup(["script", "style", "noscript"]):
@@ -113,6 +173,15 @@ class Crawler:
         return " ".join(content.stripped_strings)
 
     def extract_title(self, html: str) -> str | None:
+        """
+        Extracts the contents of the HTML <title> tag.
+
+        Args:
+            html: The raw HTML content to parse.
+
+        Returns:
+            The page title as a string, or None if no title tag exists.
+        """
         soup = BeautifulSoup(html, "html.parser")
         title = soup.find("title")
         return title.get_text(strip=True) if title else None
