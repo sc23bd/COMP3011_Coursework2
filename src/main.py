@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "print" and len(args) > 1:
         if not engine.load_index():
             return 1
-        engine.print_term(" ".join(args[1:]))
+        for term in args[1:]:
+            engine.print_term(term)
     elif command == "find" and len(args) > 1:
         if not engine.load_index():
             return 1
@@ -50,11 +51,11 @@ def main(argv: list[str] | None = None) -> int:
         elapsed = (time.perf_counter() - start) * 1000
         
         if results:
-            print(f"Found {len(results)} results in {elapsed:.2f}ms:")
+            print(f"Found {len(results)} pages in {elapsed:.2f}ms:")
             for result in results:
                 print(result)
         else:
-            print(f"No matches found in {elapsed:.2f}ms.")
+            print(f"No pages found in {elapsed:.2f}ms.")
     else:
         print("Usage: build | load | print <term> | find <query>")
         return 1
@@ -112,7 +113,8 @@ def run_interactive(engine: SearchEngine) -> int:
             if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
-            engine.print_term(" ".join(parts[1:]))
+            for term in parts[1:]:
+                engine.print_term(term)
             continue
         if command == "find" and len(parts) > 1:
             if not engine.is_loaded:

@@ -4,6 +4,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import nltk
+from nltk.stem import SnowballStemmer
+from nltk.corpus import stopwords
+
 
 @dataclass(slots=True)
 class PageDocument:
@@ -48,8 +52,21 @@ class Indexer:
     """
 
     def __init__(self) -> None:
-        """Initializes an empty inverted index."""
+        """
+        Initializes an empty inverted index and bootstraps NLTK.
+        
+        Downloads required NLTK datasets (stopwords) if they are not already
+        present on the system, and initializes the Snowball Stemmer.
+        """
         self.index: InvertedIndex = {}
+        
+        try:
+            nltk.data.find('corpora/stopwords')
+        except LookupError:
+            nltk.download('stopwords', quiet=True)
+            
+        self.stop_words = set(stopwords.words('english'))
+        self.stemmer = SnowballStemmer('english')
 
     def add_document(self, document: PageDocument) -> None:
         """
@@ -97,14 +114,20 @@ class Indexer:
         """
         return [token for token in re.split(r"\W+", text) if token]
 
-    def normalize(self, token: str) -> str:
+    def normalize(self, token: str) -> str | None:
         """
-        Normalizes a string token by stripping whitespace and lowercasing.
+        Normalizes a string token by lowercasing, stripping whitespace,
+        removing stop words, and applying the Snowball stemmer.
 
         Args:
             token: The string token to normalize.
 
         Returns:
-            A case-insensitive, uniform string token.
+            The stemmed token string, or None if the token is a stop word
+            or evaluates to empty.
         """
-        return token.lower().strip()
+        clean = token.lower().strip()
+        if not clean or clean in self.stop_words:
+            return None
+            
+        return self.stemmer.stem(clean)

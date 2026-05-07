@@ -20,7 +20,9 @@ def test_extract_text(crawler: Crawler) -> None:
         <head><title>Test</title><style>.hidden { display: none; }</style></head>
         <body>
             <div class="container">
+                <div class="header-box">Boilerplate Header</div>
                 <p>Hello <b>world</b></p>
+                <div class="tags-box">Boilerplate Tags</div>
                 <script>alert('test');</script>
             </div>
             <p>Outside container</p>
@@ -28,7 +30,7 @@ def test_extract_text(crawler: Crawler) -> None:
     </html>
     """
     text = crawler.extract_text(html)
-    # The crawler specifically looks for div.container first
+    # The crawler specifically looks for div.container first, and removes header-box/tags-box
     assert text == "Hello world"
 
 
@@ -109,6 +111,30 @@ def test_crawl_politeness_and_queue(crawler: Crawler, mocker: MockerFixture) -> 
 import requests
 
 @responses.activate
+def test_crawl_deduplicates_by_shortest_url(crawler: Crawler, mocker: MockerFixture) -> None:
+    mocker.patch("time.sleep")
+    
+    responses.add(
+        responses.GET,
+        "http://quotes.toscrape.com/tag/love/page/1",
+        body='<html><div class="container">Duplicate text</div><a href="/tag/love">Link</a></html>',
+        status=200
+    )
+    responses.add(
+        responses.GET,
+        "http://quotes.toscrape.com/tag/love",
+        body='<html><div class="container">Duplicate text</div></html>',
+        status=200
+    )
+
+    crawler.start_url = "http://quotes.toscrape.com/tag/love/page/1"
+    docs = crawler.crawl()
+    
+    assert len(docs) == 1
+    # Should have replaced the longer /tag/love/page/1 with the shorter /tag/love
+    assert docs[0].url == "http://quotes.toscrape.com/tag/love"
+
+@responses.activate
 def test_crawl_handles_request_exception(crawler: Crawler) -> None:
     # Simulating a timeout/connection error using a requests exception
     responses.add(
@@ -118,5 +144,6 @@ def test_crawl_handles_request_exception(crawler: Crawler) -> None:
     )
     
     # Ensure it doesn't crash
+    crawler.start_url = "http://quotes.toscrape.com/"
     docs = crawler.crawl()
     assert len(docs) == 0

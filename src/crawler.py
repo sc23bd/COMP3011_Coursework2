@@ -26,7 +26,7 @@ class Crawler:
         logger: A standard Python logger instance for tracking crawl progress.
     """
     start_url: str = "https://quotes.toscrape.com/"
-    politeness_window_seconds: int = 6
+    politeness_window_seconds: int = 1
     logger: logging.Logger = logging.getLogger(__name__)
 
     def crawl(self) -> list[PageDocument]:
@@ -36,6 +36,9 @@ class Crawler:
         Maintains a queue of URLs to visit and a set of visited URLs to prevent
         infinite loops. Adheres to the politeness window. Exceptions during
         HTTP requests are caught and logged without aborting the crawl.
+        
+        Deduplicates content: If two URLs return the exact same text, only
+        the URL with the shortest string length is kept.
 
         Returns:
             A list of parsed PageDocument instances representing the crawled site.
@@ -44,7 +47,10 @@ class Crawler:
         queue: list[str] = [self.start_url]
         documents: list[PageDocument] = []
         last_request_time: float | None = None
-
+        
+        # Maps a content hash to the index of the document in the `documents` list
+        content_hashes: dict[int, int] = {}
+        
         self.logger.info("Starting crawl at %s", self.start_url)
 
         while queue:
@@ -56,40 +62,57 @@ class Crawler:
                 elapsed = time.time() - last_request_time
                 if elapsed < self.politeness_window_seconds:
                     wait_time = self.politeness_window_seconds - elapsed
-                    self.logger.info("Waiting %.2f seconds before fetching %s", wait_time, url)
+                    # self.logger.info("Waiting %.2f seconds before fetching %s", wait_time, url)
                     time.sleep(wait_time)
 
-            self.logger.info("Fetching %s", url)
+            # self.logger.info("Fetching %s", url)
             
             try:
                 html = self.fetch(url)
             except requests.exceptions.RequestException as e:
-                self.logger.error("Failed to fetch %s: %s", url, e)
+                # Use standard ANSI red escape codes to ensure errors are highly visible
+                self.logger.error("\033[91mFailed to fetch %s: %s\033[0m", url, e)
                 last_request_time = time.time()
                 visited.add(url)
                 continue
                 
             last_request_time = time.time()
             visited.add(url)
-
-            documents.append(
-                PageDocument(
-                    url=url,
-                    title=self.extract_title(html),
-                    content=self.extract_text(html),
-                    tokens=[],
-                )
+            
+            # Extract text and hash it to prevent indexing duplicated content
+            extracted_text = self.extract_text(html)
+            text_hash = hash(extracted_text)
+            
+            doc = PageDocument(
+                url=url,
+                title=self.extract_title(html),
+                content=extracted_text,
+                tokens=[],
             )
-            self.logger.info("Crawled %s (%d pages total)", url, len(documents))
+
+            if text_hash in content_hashes:
+                existing_idx = content_hashes[text_hash]
+                existing_doc = documents[existing_idx]
+                
+                if len(url) < len(existing_doc.url):
+                    self.logger.info("Replaced %s with shorter URL %s (Duplicate content)", existing_doc.url, url)
+                    documents[existing_idx] = doc
+                else:
+                    self.logger.info("Skipped %s (Duplicate content, keeping %s)", url, existing_doc.url)
+            else:
+                documents.append(doc)
+                content_hashes[text_hash] = len(documents) - 1
+
+            self.logger.info("Crawled %s (%d unique pages, %d pending in queue)", url, len(documents), len(queue))
 
             links = self.extract_links(html, url)
-            self.logger.info("Found %d links on %s", len(links), url)
+            # self.logger.info("Found %d links on %s", len(links), url)
 
             for link in links:
                 if link not in visited and link not in queue:
                     queue.append(link)
 
-        self.logger.info("Crawl finished with %d pages", len(documents))
+        self.logger.info("Crawl finished with %d unique pages", len(documents))
         return documents
 
     def fetch(self, url: str) -> str:
@@ -155,8 +178,10 @@ class Crawler:
         """
         Extracts visible textual content from HTML.
 
-        Removes unreadable elements like scripts and styles. Prioritizes the
-        'div.container' element if present, falling back to the body or full DOM.
+        Removes unreadable elements like scripts and styles. Also removes boilerplate
+        elements like the header and tags-box so they do not pollute the search index
+        and skew TF-IDF scores. Prioritizes the 'div.container' element if present,
+        falling back to the body or full DOM.
 
         Args:
             html: The raw HTML content to parse.
@@ -167,6 +192,10 @@ class Crawler:
         soup = BeautifulSoup(html, "html.parser")
 
         for element in soup(["script", "style", "noscript"]):
+            element.decompose()
+            
+        # Decompose boilerplate navigation/sidebars
+        for element in soup.find_all(class_=["header-box", "tags-box"]):
             element.decompose()
 
         content = soup.find("div", class_="container") or soup.body or soup

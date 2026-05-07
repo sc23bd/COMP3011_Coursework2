@@ -41,7 +41,7 @@ class SearchEngine:
         Saves the resulting index out to disk automatically upon completion.
         """
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        crawler = Crawler(politeness_window_seconds=1)
+        crawler = Crawler()
         documents = crawler.crawl()
         self.indexer.build(documents)
         self.save_index()
@@ -133,6 +133,9 @@ class SearchEngine:
         """
         import math
         normalized = self.indexer.normalize(term)
+        if not normalized:
+            print(f"No matches for '{term}' (It is a stop word or invalid).")
+            return
         
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
@@ -187,7 +190,7 @@ class SearchEngine:
         """
         import math
         
-        terms = [self.indexer.normalize(term) for term in query.split() if term]
+        terms = [t for t in (self.indexer.normalize(term) for term in query.split()) if t]
         if not terms:
             return []
 

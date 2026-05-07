@@ -76,6 +76,16 @@ def test_find_query(engine: SearchEngine) -> None:
     results = engine.find_query("HELLO")
     assert results == ["http://example.com/3", "http://example.com/1", "http://example.com/2"]
 
+    # Stop words are ignored during search
+    results = engine.find_query("hello the world")
+    assert results == ["http://example.com/3", "http://example.com/1"]
+
+    # Stemming matches variant suffixes
+    engine.indexer.add_document(PageDocument(url="http://example.com/4", content="running fast"))
+    engine.save_index()
+    results = engine.find_query("run")
+    assert results == ["http://example.com/4"]
+
 
 def test_print_term(engine: SearchEngine, capsys) -> None:
     engine.indexer.add_document(PageDocument(url="http://example.com/1", content="hello world hello"))

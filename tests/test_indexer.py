@@ -16,8 +16,19 @@ def test_tokenize(indexer: Indexer) -> None:
 
 
 def test_normalize(indexer: Indexer) -> None:
+    # Test standard stemming
     assert indexer.normalize(" Hello ") == "hello"
     assert indexer.normalize("WORLD") == "world"
+    
+    # Test Snowball stemming logic
+    assert indexer.normalize("running") == "run"
+    assert indexer.normalize("runs") == "run"
+    assert indexer.normalize("happiness") == "happi"
+    
+    # Test stop words return None
+    assert indexer.normalize("the") is None
+    assert indexer.normalize("and") is None
+    assert indexer.normalize("is") is None
 
 
 def test_add_document(indexer: Indexer) -> None:
