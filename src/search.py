@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 from crawler import Crawler
@@ -16,9 +17,9 @@ class SearchEngine:
 
     Attributes:
         data_dir: The filesystem directory where the index data is stored.
-        index_file: The specific Path object pointing to the JSON index database.
-        indexer: The underlying Indexer instance.
-        index: The in-memory InvertedIndex mapping.
+        db_path: The specific Path object pointing to the SQLite index database.
+        indexer: The underlying Indexer instance (used for building).
+        is_loaded: Boolean flag indicating if the index is ready for querying.
     """
     def __init__(self, data_dir: str | Path = "data") -> None:
         """
@@ -29,9 +30,9 @@ class SearchEngine:
                 Defaults to 'data'.
         """
         self.data_dir = Path(data_dir)
-        self.index_file = self.data_dir / "index.json"
+        self.db_path = self.data_dir / "index.db"
         self.indexer = Indexer()
-        self.index: InvertedIndex = {}
+        self.is_loaded = False
 
     def build_index(self) -> None:
         """
@@ -42,36 +43,85 @@ class SearchEngine:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         crawler = Crawler()
         documents = crawler.crawl()
-        self.index = self.indexer.build(documents)
+        self.indexer.build(documents)
         self.save_index()
+        self.is_loaded = True
 
     def load_index(self) -> bool:
         """
-        Loads the inverted index from the JSON file on disk into memory.
+        Validates the SQLite index on disk.
 
         Returns:
-            True if the index was loaded successfully, False if the file was
+            True if the database is accessible, False if the file was
             missing or corrupted.
         """
-        if not self.index_file.exists():
-            print(f"Error: Index file '{self.index_file}' not found. Please run 'build' first.")
+        if not self.db_path.exists():
+            print(f"Error: Index database '{self.db_path}' not found. Please run 'build' first.")
             return False
 
         try:
-            with self.index_file.open("r", encoding="utf-8") as handle:
-                raw_data = json.load(handle)
-            self.index = self.indexer.from_serializable(raw_data)
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("SELECT 1 FROM pages LIMIT 1")
+            self.is_loaded = True
             return True
-        except (json.JSONDecodeError, OSError) as e:
-            print(f"Error: Failed to load index from '{self.index_file}': {e}")
+        except sqlite3.Error as e:
+            print(f"Error: Failed to load database '{self.db_path}': {e}")
             return False
 
     def save_index(self) -> None:
-        """Saves the current in-memory index to the JSON file on disk."""
+        """Saves the current in-memory index to the SQLite database on disk."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        payload = self.indexer.to_serializable()
-        with self.index_file.open("w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, sort_keys=True)
+        
+        # delete if exists
+        if self.db_path.exists():
+            self.db_path.unlink()
+            
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("""
+                CREATE TABLE pages (
+                    id INTEGER PRIMARY KEY,
+                    url TEXT UNIQUE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE terms (
+                    id INTEGER PRIMARY KEY,
+                    term TEXT UNIQUE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE occurrences (
+                    term_id INTEGER,
+                    page_id INTEGER,
+                    frequency INTEGER,
+                    positions TEXT,
+                    FOREIGN KEY(term_id) REFERENCES terms(id),
+                    FOREIGN KEY(page_id) REFERENCES pages(id)
+                )
+            """)
+            
+            cursor = conn.cursor()
+            
+            urls = {url for pages in self.indexer.index.values() for url in pages.keys()}
+            url_to_id = {}
+            for url in urls:
+                cursor.execute("INSERT INTO pages (url) VALUES (?)", (url,))
+                url_to_id[url] = cursor.lastrowid
+                
+            for term, pages in self.indexer.index.items():
+                cursor.execute("INSERT INTO terms (term) VALUES (?)", (term,))
+                term_id = cursor.lastrowid
+                for url, stats in pages.items():
+                    page_id = url_to_id[url]
+                    cursor.execute(
+                        "INSERT INTO occurrences (term_id, page_id, frequency, positions) VALUES (?, ?, ?, ?)",
+                        (term_id, page_id, stats.frequency, json.dumps(stats.positions))
+                    )
+            
+            conn.execute("CREATE INDEX idx_occurrences_term ON occurrences(term_id)")
+            conn.execute("CREATE INDEX idx_occurrences_page ON occurrences(page_id)")
+            conn.execute("CREATE INDEX idx_terms_term ON terms(term)")
 
     def print_term(self, term: str) -> None:
         """
@@ -81,22 +131,36 @@ class SearchEngine:
             term: The search term to look up (will be normalized automatically).
         """
         normalized = self.indexer.normalize(term)
-        pages = self.index.get(normalized)
+        
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT p.url, o.frequency, o.positions 
+                FROM occurrences o
+                JOIN pages p ON o.page_id = p.id
+                JOIN terms t ON o.term_id = t.id
+                WHERE t.term = ?
+            """, (normalized,))
+            rows = cursor.fetchall()
 
-        if not pages:
+        if not rows:
             print(f"No matches for '{term}'.")
             return
 
         print(f"{normalized}:")
-        for url, stats in pages.items():
-            print(f"- {url} (frequency: {stats.frequency}, positions: {stats.positions})")
+        for url, freq, pos_json in rows:
+            positions = json.loads(pos_json)
+            print(f"- {url} (frequency: {freq}, positions: {positions})")
 
     def find_query(self, query: str) -> list[str]:
         """
-        Executes a multi-term search query against the index.
+        Executes a multi-term search query against the SQLite index.
 
         Uses boolean AND logic—pages must contain all of the normalized terms
         in the query string to be returned.
+
+        Results are ordered descending by the total frequency of all query terms 
+        on that page.
 
         Args:
             query: A string containing one or more words.
@@ -108,9 +172,19 @@ class SearchEngine:
         if not terms:
             return []
 
-        matching_pages: set[str] | None = None
-        for term in terms:
-            pages = set(self.index.get(term, {}).keys())
-            matching_pages = pages if matching_pages is None else matching_pages & pages
-
-        return sorted(matching_pages) if matching_pages else []
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            placeholders = ",".join("?" * len(terms))
+            cursor.execute(f"""
+                SELECT p.url, SUM(o.frequency) as total_freq
+                FROM pages p
+                JOIN occurrences o ON p.id = o.page_id
+                JOIN terms t ON o.term_id = t.id
+                WHERE t.term IN ({placeholders})
+                GROUP BY p.id
+                HAVING COUNT(DISTINCT t.term) = ?
+                ORDER BY total_freq DESC, p.url ASC
+            """, (*terms, len(terms)))
+            rows = cursor.fetchall()
+            
+        return [row[0] for row in rows]

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
+from pathlib import Path
 
 from search import SearchEngine
 from indexer import PageDocument
@@ -24,13 +22,10 @@ def test_build_index(engine: SearchEngine, mocker) -> None:
     mocker.patch("search.Crawler", return_value=mock_crawler_instance)
 
     engine.build_index()
-
-    # Verify index was built
-    assert "hello" in engine.index
-    assert "world" in engine.index
     
     # Verify index was saved
-    assert engine.index_file.exists()
+    assert engine.db_path.exists()
+    assert engine.is_loaded
 
 
 def test_load_index_missing_file(engine: SearchEngine, capsys) -> None:
@@ -38,39 +33,40 @@ def test_load_index_missing_file(engine: SearchEngine, capsys) -> None:
     assert result is False
     
     captured = capsys.readouterr()
-    assert "Error: Index file" in captured.out
+    assert "Error: Index database" in captured.out
 
 
 def test_save_and_load_index(engine: SearchEngine) -> None:
-    # Manually populate index
+    # Manually populate index memory then save to DB
     engine.indexer.add_document(PageDocument(url="http://example.com", content="hello world"))
-    engine.index = engine.indexer.index
-    
-    # Save
     engine.save_index()
-    assert engine.index_file.exists()
+    assert engine.db_path.exists()
     
     # Clear and load
     new_engine = SearchEngine(data_dir=engine.data_dir)
     result = new_engine.load_index()
     
     assert result is True
-    assert "hello" in new_engine.index
-    assert "http://example.com" in new_engine.index["hello"]
+    assert new_engine.is_loaded
+
+    results = new_engine.find_query("hello")
+    assert results == ["http://example.com"]
 
 
 def test_find_query(engine: SearchEngine) -> None:
-    engine.indexer.add_document(PageDocument(url="http://example.com/1", content="hello world"))
+    engine.indexer.add_document(PageDocument(url="http://example.com/1", content="hello world hello"))
     engine.indexer.add_document(PageDocument(url="http://example.com/2", content="hello test"))
-    engine.index = engine.indexer.index
+    engine.indexer.add_document(PageDocument(url="http://example.com/3", content="hello world hello world hello"))
+    engine.save_index()
 
     # Single term
     results = engine.find_query("hello")
-    assert set(results) == {"http://example.com/1", "http://example.com/2"}
+    # Should be ordered by frequency: /3 (freq=3), /1 (freq=2), /2 (freq=1)
+    assert results == ["http://example.com/3", "http://example.com/1", "http://example.com/2"]
 
     # Multiple terms (AND logic)
     results = engine.find_query("hello world")
-    assert results == ["http://example.com/1"]
+    assert results == ["http://example.com/3", "http://example.com/1"]
 
     # Term not found
     results = engine.find_query("missing")
@@ -78,12 +74,12 @@ def test_find_query(engine: SearchEngine) -> None:
 
     # Case insensitive
     results = engine.find_query("HELLO")
-    assert set(results) == {"http://example.com/1", "http://example.com/2"}
+    assert results == ["http://example.com/3", "http://example.com/1", "http://example.com/2"]
 
 
 def test_print_term(engine: SearchEngine, capsys) -> None:
     engine.indexer.add_document(PageDocument(url="http://example.com/1", content="hello world hello"))
-    engine.index = engine.indexer.index
+    engine.save_index()
 
     engine.print_term("hello")
     captured = capsys.readouterr()

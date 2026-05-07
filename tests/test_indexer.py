@@ -58,22 +58,3 @@ def test_build(indexer: Indexer) -> None:
     
     assert "test" in index
     assert len(index["test"]) == 1
-
-
-def test_serializable_roundtrip(indexer: Indexer) -> None:
-    doc = PageDocument(url="http://example.com", content="hello world hello")
-    indexer.add_document(doc)
-    
-    serialized = indexer.to_serializable()
-    assert "hello" in serialized
-    assert serialized["hello"]["http://example.com"]["frequency"] == 2
-    assert serialized["hello"]["http://example.com"]["positions"] == [0, 2]
-    
-    new_indexer = Indexer()
-    new_indexer.from_serializable(serialized)
-    
-    assert "hello" in new_indexer.index
-    stats = new_indexer.index["hello"]["http://example.com"]
-    assert isinstance(stats, TermStats)
-    assert stats.frequency == 2
-    assert stats.positions == [0, 2]

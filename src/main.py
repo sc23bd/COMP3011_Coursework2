@@ -100,13 +100,13 @@ def run_interactive(engine: SearchEngine) -> int:
                 print("Index loaded.")
             continue
         if command == "print" and len(parts) > 1:
-            if not engine.index:
+            if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
             engine.print_term(" ".join(parts[1:]))
             continue
         if command == "find" and len(parts) > 1:
-            if not engine.index:
+            if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
             results = engine.find_query(" ".join(parts[1:]))
