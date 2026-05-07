@@ -84,9 +84,10 @@ def test_print_term(engine: SearchEngine, capsys) -> None:
     engine.print_term("hello")
     captured = capsys.readouterr()
     
-    assert "hello:" in captured.out
+    assert "hello (IDF:" in captured.out
     assert "http://example.com/1" in captured.out
     assert "frequency: 2" in captured.out
+    assert "score:" in captured.out
 
     engine.print_term("missing")
     captured = capsys.readouterr()

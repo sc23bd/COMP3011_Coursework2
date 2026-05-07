@@ -43,9 +43,18 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "find" and len(args) > 1:
         if not engine.load_index():
             return 1
+            
+        import time
+        start = time.perf_counter()
         results = engine.find_query(" ".join(args[1:]))
-        for result in results:
-            print(result)
+        elapsed = (time.perf_counter() - start) * 1000
+        
+        if results:
+            print(f"Found {len(results)} results in {elapsed:.2f}ms:")
+            for result in results:
+                print(result)
+        else:
+            print(f"No matches found in {elapsed:.2f}ms.")
     else:
         print("Usage: build | load | print <term> | find <query>")
         return 1
@@ -109,12 +118,19 @@ def run_interactive(engine: SearchEngine) -> int:
             if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
+            
+            # Use timing to show performance to the user
+            import time
+            start = time.perf_counter()
             results = engine.find_query(" ".join(parts[1:]))
+            elapsed = (time.perf_counter() - start) * 1000
+            
             if results:
+                print(f"Found {len(results)} results in {elapsed:.2f}ms:")
                 for result in results:
                     print(result)
             else:
-                print("No matches found.")
+                print(f"No matches found in {elapsed:.2f}ms.")
             continue
 
         print("Unknown command. Type 'help' for usage.")

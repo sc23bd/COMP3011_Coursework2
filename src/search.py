@@ -41,7 +41,7 @@ class SearchEngine:
         Saves the resulting index out to disk automatically upon completion.
         """
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        crawler = Crawler()
+        crawler = Crawler(politeness_window_seconds=1)
         documents = crawler.crawl()
         self.indexer.build(documents)
         self.save_index()
@@ -125,15 +125,21 @@ class SearchEngine:
 
     def print_term(self, term: str) -> None:
         """
-        Prints the indexing statistics for a single term to the console.
+        Prints the indexing statistics for a single term to the console,
+        ordered by TF-IDF score.
 
         Args:
             term: The search term to look up (will be normalized automatically).
         """
+        import math
         normalized = self.indexer.normalize(term)
         
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
+            
+            cursor.execute("SELECT COUNT(*) FROM pages")
+            total_docs = cursor.fetchone()[0]
+
             cursor.execute("""
                 SELECT p.url, o.frequency, o.positions 
                 FROM occurrences o
@@ -147,10 +153,21 @@ class SearchEngine:
             print(f"No matches for '{term}'.")
             return
 
-        print(f"{normalized}:")
+        df = len(rows)
+        idf = math.log((total_docs + 1) / (df + 1)) + 1
+
+        # Calculate scores and sort descending
+        scored_rows = []
         for url, freq, pos_json in rows:
+            score = freq * idf
             positions = json.loads(pos_json)
-            print(f"- {url} (frequency: {freq}, positions: {positions})")
+            scored_rows.append((score, url, freq, positions))
+            
+        scored_rows.sort(key=lambda x: (-x[0], x[1]))
+
+        print(f"{normalized} (IDF: {idf:.4f}):")
+        for score, url, freq, positions in scored_rows:
+            print(f"- {url} (score: {score:.4f}, frequency: {freq}, positions: {positions})")
 
     def find_query(self, query: str) -> list[str]:
         """
@@ -159,8 +176,8 @@ class SearchEngine:
         Uses boolean AND logic—pages must contain all of the normalized terms
         in the query string to be returned.
 
-        Results are ordered descending by the total frequency of all query terms 
-        on that page.
+        Results are ordered descending by their TF-IDF score.
+        TF-IDF = (Term Frequency) * log(Total Documents / Document Frequency)
 
         Args:
             query: A string containing one or more words.
@@ -168,23 +185,75 @@ class SearchEngine:
         Returns:
             A sorted list of absolute URLs matching the search query.
         """
+        import math
+        
         terms = [self.indexer.normalize(term) for term in query.split() if term]
         if not terms:
             return []
 
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
+            
+            # 1. Get the total number of documents in the index
+            cursor.execute("SELECT COUNT(*) FROM pages")
+            total_docs = cursor.fetchone()[0]
+            
+            if total_docs == 0:
+                return []
+                
             placeholders = ",".join("?" * len(terms))
+            
+            # 2. Calculate the document frequency (DF) for each term
+            # This is the number of distinct pages that contain the term
             cursor.execute(f"""
-                SELECT p.url, SUM(o.frequency) as total_freq
+                SELECT t.term, COUNT(DISTINCT o.page_id)
+                FROM occurrences o
+                JOIN terms t ON o.term_id = t.id
+                WHERE t.term IN ({placeholders})
+                GROUP BY t.id
+            """, terms)
+            
+            df_map = {row[0]: row[1] for row in cursor.fetchall()}
+            
+            # Calculate IDF for each query term
+            idf_map = {}
+            for term in terms:
+                df = df_map.get(term, 0)
+                if df == 0:
+                    # If any term is not in any document, the AND query fails entirely
+                    return []
+                # Add 1 to numerator/denominator to prevent division by zero / negative log
+                idf_map[term] = math.log((total_docs + 1) / (df + 1)) + 1
+            
+            # 3. Find matching pages and calculate TF-IDF score
+            cursor.execute(f"""
+                SELECT p.url, t.term, o.frequency
                 FROM pages p
                 JOIN occurrences o ON p.id = o.page_id
                 JOIN terms t ON o.term_id = t.id
                 WHERE t.term IN ({placeholders})
-                GROUP BY p.id
-                HAVING COUNT(DISTINCT t.term) = ?
-                ORDER BY total_freq DESC, p.url ASC
-            """, (*terms, len(terms)))
-            rows = cursor.fetchall()
+            """, terms)
             
-        return [row[0] for row in rows]
+            # Group by page URL
+            page_scores = {}
+            page_terms = {}
+            
+            for url, term, tf in cursor.fetchall():
+                if url not in page_scores:
+                    page_scores[url] = 0.0
+                    page_terms[url] = set()
+                    
+                page_terms[url].add(term)
+                # TF * IDF
+                page_scores[url] += tf * idf_map[term]
+
+            # Filter to only include pages that contain ALL query terms (AND logic)
+            valid_pages = [
+                (url, score) for url, score in page_scores.items() 
+                if len(page_terms[url]) == len(set(terms))
+            ]
+            
+            # Sort by score descending, then by URL alphabetically for deterministic ties
+            valid_pages.sort(key=lambda x: (-x[1], x[0]))
+            
+        return [url for url, score in valid_pages]
