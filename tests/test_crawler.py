@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import pytest
 import responses
-from unittest.mock import MagicMock
 from pytest_mock import MockerFixture
 
 from crawler import Crawler
-from indexer import PageDocument
 
 
 @pytest.fixture

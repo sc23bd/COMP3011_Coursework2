@@ -4,85 +4,105 @@
 ![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
-A professional-grade, polite web crawler and search engine designed to extract text, build an inverted index, and process complex multi-word queries. This tool was developed for the COMP3011 Web Services coursework.
+A professional-grade, polite web crawler and search engine designed to extract text, build an inverted index, and process complex multi-word queries. This tool was developed for the COMP3011 Web Services coursework and heavily optimized with advanced Information Retrieval (IR) algorithms.
 
-## Features
+## Advanced Features
 
-- **Polite Crawling:** Respects an enforced 6-second window between requests, mitigating server load.
-- **Robust Parsing:** Strips CSS, Javascript, and extraneous HTML to index only meaningful textual content.
-- **Resilient:** Implements exception handling for network requests, ensuring the crawler never crashes due to a single dropped connection.
-- **Inverted Indexing:** Tracks global occurrences, frequencies, and exact text positions for all discovered terms.
-- **Set Intersections:** Uses high-performance boolean AND logic to process multi-term queries.
-- **Extensively Tested:** Core indexing, crawling, and search logic is covered by isolated unit and mock-driven tests.
+- **TF-IDF Ranking:** Search queries are mathematically scored and sorted using Term Frequency-Inverse Document Frequency (TF-IDF) to ensure the most relevant pages appear first.
+- **NLP Query Processing:** Integrates NLTK's `SnowballStemmer` to match word variations (e.g., "running" matches "run") and strips high-frequency English stop words (e.g., "the", "and") to drastically improve index quality.
+- **High-Signal Extraction:** Intelligently separates crawling from indexing. It crawls all navigational links (like the "Top Ten tags" box) but completely strips that boilerplate from the text index so words like "love" don't artificially skew TF-IDF scores across the entire site.
+- **Scalable SQLite Storage:** Replaces traditional JSON dictionaries with a high-performance relational SQLite database (`data/index.db`) featuring optimized indexes (`CREATE INDEX`) and fast $O(\log N)$ query intersections.
+- **Smart Deduplication:** Hashes page text in memory to detect identical content across different URLs (e.g., `/tag/love` vs `/tag/love/page/1`), automatically keeping the shortest, cleanest URL in the database.
+- **Resilient & Polite:** Enforces a strict 6-second politeness window between requests and gracefully catches `requests` exceptions so the crawler never crashes mid-run.
 
 ## Architecture
 
 The search engine adheres to strict modular design principles:
 
-- `src/crawler.py`: Orchestrates network calls, HTML parsing (`BeautifulSoup`), domain restriction, and rate limiting.
-- `src/indexer.py`: Handles pure data structures (`PageDocument`, `TermStats`), token normalization, and data serialization. 
-- `src/search.py`: Acts as the high-level controller binding the Indexer and Crawler to disk I/O.
-- `src/main.py`: Provides a robust, interactive Command Line Interface (REPL) using the built-in `shlex` library.
+- `src/crawler.py`: Orchestrates network calls, HTML parsing (`BeautifulSoup`), boilerplate stripping, deduplication, and rate limiting.
+- `src/indexer.py`: Handles token normalization, NLTK stemming, stop-word removal, and term frequency logic.
+- `src/search.py`: Acts as the high-level controller binding the Indexer and Crawler to the SQLite disk I/O and computing dynamic TF-IDF scores.
+- `src/main.py`: Provides a robust, interactive Command Line Interface (REPL) and prints search performance analytics (ms).
 
 ## Prerequisites
 
 - **Python 3.14+**
-- (Optional but recommended) `uv` for lightning-fast dependency management.
 
 ## Installation
 
-Clone the repository and install the dependencies:
+Clone the repository and navigate into the directory:
 
 ```bash
 git clone https://github.com/yourusername/COMP3011_Coursework2.git
 cd COMP3011_Coursework2
+```
+
+### Option 1: Using `uv` (Recommended)
+`uv` provides lightning-fast dependency management and automatic virtual environment handling.
+
+```bash
 uv sync
 ```
 
-*Note: If you are not using `uv`, you can install standard dependencies via `pip install -r requirements.txt` or equivalent.*
+### Option 2: Standard Python (`pip` + `venv`)
+If you do not have `uv` installed, you can use standard Python tools to install the project and its development dependencies directly from the `pyproject.toml` file:
+
+```bash
+# Create and activate a virtual environment
+python -m venv .venv
+source .venv/bin/activate  # On Windows, use: .venv\Scripts\activate
+
+# Install the project and dependencies
+pip install -e ".[dev]"
+```
 
 ## Usage
 
-You can use the tool either via one-shot shell commands or by entering the interactive REPL.
+You can use the tool either via one-shot shell commands or by entering the interactive REPL. 
+
+*(Note: If using standard Python, simply omit `uv run` and ensure your virtual environment is activated).*
 
 ### Interactive Mode
 
 Run the main file without arguments to enter the interactive shell:
 
 ```bash
-uv run python src/main.py
+uv run src/main.py
 ```
 
 ```text
 Interactive mode. Commands: build, load, print <term>, find <query>, help, exit
 > build
-Starting crawl at https://quotes.toscrape.com/
+INFO:crawler:Starting crawl at https://quotes.toscrape.com/
 ...
 Index built.
-> find indifference
+> find good friends
+Found 2 pages in 3.42ms:
 http://quotes.toscrape.com/page/10/
 http://quotes.toscrape.com/page/3/
 ```
 
 ### One-Shot Commands
 
-- `uv run python src/main.py build`: Crawls the website and writes `data/index.json`.
-- `uv run python src/main.py load`: Validates the `index.json` format is healthy.
-- `uv run python src/main.py print <term>`: Dumps the raw frequency and positional tracking data for a specific term.
-- `uv run python src/main.py find <term1> <term2> ...`: Retrieves all pages containing *all* specified terms.
+- `uv run src/main.py build`: Crawls the website and generates `data/index.db`.
+- `uv run src/main.py load`: Validates the `index.db` database connection.
+- `uv run src/main.py print <term>`: Dumps the global IDF, TF-IDF score, raw frequency, and positional tracking data for a specific term.
+- `uv run src/main.py find <term1> <term2> ...`: Retrieves and ranks pages containing *all* specified terms.
 
 ## Testing
 
-The test suite mocks all network requests using `responses` and avoids physical rate limits using `pytest-mock`.
+The test suite mocks all network requests using `responses` and avoids physical rate limits using `pytest-mock` so tests run instantly.
 
-To run the tests:
+To run the unit tests:
 
 ```bash
 uv run pytest
+# Or without uv: pytest
 ```
 
 To run static type checking:
 
 ```bash
 uv run pyright src/ tests/
+# Or without uv: pyright src/ tests/
 ```

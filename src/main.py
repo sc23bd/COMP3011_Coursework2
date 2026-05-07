@@ -81,7 +81,7 @@ def run_interactive(engine: SearchEngine) -> int:
     while True:
         try:
             raw = input("> ").strip()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             print()
             return 0
 

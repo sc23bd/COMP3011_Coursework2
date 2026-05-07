@@ -56,16 +56,37 @@ class Indexer:
         Initializes an empty inverted index and bootstraps NLTK.
         
         Downloads required NLTK datasets (stopwords) if they are not already
-        present on the system, and initializes the Snowball Stemmer.
+        present on the system. If offline, falls back to a hardcoded basic list.
+        Initializes the Snowball Stemmer.
         """
         self.index: InvertedIndex = {}
         
         try:
-            nltk.data.find('corpora/stopwords')
-        except LookupError:
-            nltk.download('stopwords', quiet=True)
+            try:
+                nltk.data.find('corpora/stopwords')
+            except LookupError:
+                nltk.download('stopwords', quiet=True)
+            self.stop_words = set(stopwords.words('english'))
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning("NLTK stopwords unavailable offline. Using fallback list.")
+            self.stop_words = {
+                "i", "me", "my", "myself", "we", "our", "ours", "ourselves", "you", "your",
+                "yours", "yourself", "yourselves", "he", "him", "his", "himself", "she",
+                "her", "hers", "herself", "it", "its", "itself", "they", "them", "their",
+                "theirs", "themselves", "what", "which", "who", "whom", "this", "that",
+                "these", "those", "am", "is", "are", "was", "were", "be", "been", "being",
+                "have", "has", "had", "having", "do", "does", "did", "doing", "a", "an",
+                "the", "and", "but", "if", "or", "because", "as", "until", "while", "of",
+                "at", "by", "for", "with", "about", "against", "between", "into", "through",
+                "during", "before", "after", "above", "below", "to", "from", "up", "down",
+                "in", "out", "on", "off", "over", "under", "again", "further", "then",
+                "once", "here", "there", "when", "where", "why", "how", "all", "any",
+                "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor",
+                "not", "only", "own", "same", "so", "than", "too", "very", "s", "t", "can",
+                "will", "just", "don", "should", "now"
+            }
             
-        self.stop_words = set(stopwords.words('english'))
         self.stemmer = SnowballStemmer('english')
 
     def add_document(self, document: PageDocument) -> None:
