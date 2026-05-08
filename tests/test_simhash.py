@@ -1,4 +1,4 @@
-from simhash import get_64bit_hash, compute_simhash, hamming_distance, SimHashIndex
+from simhash import compute_simhash, hamming_distance, SimHashIndex
 
 def test_hamming_distance():
     # Only 1 bit differs (8 vs 0)

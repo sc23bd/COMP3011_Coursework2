@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from indexer import Indexer, PageDocument, TermStats
+from indexer import Indexer, PageDocument 
 
 
 @pytest.fixture

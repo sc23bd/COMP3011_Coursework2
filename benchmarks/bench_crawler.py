@@ -33,9 +33,6 @@ def run_crawler_benchmarks():
     </html>
     """
     
-    # Replace old compute_signature usage with extract_features + compute_simhash
-    # We will just benchmark extract_text and extract_links here since SimHash is benchmarked separately.
-    
     # 1. Benchmark extract_text
     def bench_extract_text():
         crawler.extract_text(html_content)

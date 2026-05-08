@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from crawler import Crawler
-from indexer import InvertedIndex, Indexer
+from indexer import Indexer
 
 
 class SearchEngine:
@@ -282,4 +282,4 @@ class SearchEngine:
             # Sort by score descending, then by URL alphabetically for deterministic ties
             valid_pages.sort(key=lambda x: (-x[1], x[0]))
             
-        return [url for url, score in valid_pages]
+        return [url for url, _ in valid_pages]
