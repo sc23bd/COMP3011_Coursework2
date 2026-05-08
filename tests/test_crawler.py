@@ -112,16 +112,18 @@ import requests
 def test_crawl_deduplicates_by_shortest_url(crawler: Crawler, mocker: MockerFixture) -> None:
     mocker.patch("time.sleep")
     
+    # These two pages have identical text but different URLs and pagination links.
+    # The volatile extract_features strips pagination, so the shingles will match perfectly.
     responses.add(
         responses.GET,
         "http://quotes.toscrape.com/tag/love/page/1",
-        body='<html><div class="container">Duplicate text</div><a href="/tag/love">Link</a></html>',
+        body='<html><div class="container">Duplicate text</div><ul class="pager"><li class="next"><a href="http://quotes.toscrape.com/tag/love">Next <span aria-hidden="true">→</span></a></li></ul></html>',
         status=200
     )
     responses.add(
         responses.GET,
         "http://quotes.toscrape.com/tag/love",
-        body='<html><div class="container">Duplicate text</div></html>',
+        body='<html><div class="container">Duplicate text</div><ul class="pager"><li class="next"><a href="http://quotes.toscrape.com/tag/love/page/1">Next <span aria-hidden="true">→</span></a></li></ul></html>',
         status=200
     )
 
@@ -129,8 +131,9 @@ def test_crawl_deduplicates_by_shortest_url(crawler: Crawler, mocker: MockerFixt
     docs = crawler.crawl()
     
     assert len(docs) == 1
-    # Should have replaced the longer /tag/love/page/1 with the shorter /tag/love
-    assert docs[0].url == "http://quotes.toscrape.com/tag/love"
+    urls = [doc.url for doc in docs]
+    assert "http://quotes.toscrape.com/tag/love" in urls
+    assert "http://quotes.toscrape.com/tag/love/page/1" not in urls
 
 @responses.activate
 def test_crawl_handles_request_exception(crawler: Crawler) -> None:

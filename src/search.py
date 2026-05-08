@@ -84,7 +84,7 @@ class SearchEngine:
         if self.db_path.exists():
             self.db_path.unlink()
             
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=10.0) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("""
                 CREATE TABLE pages (
@@ -214,7 +214,8 @@ class SearchEngine:
         if not terms:
             return []
 
-        with sqlite3.connect(self.db_path) as conn:
+        # Connect with a timeout to handle high concurrency during benchmarks
+        with sqlite3.connect(self.db_path, timeout=10.0) as conn:
             cursor = conn.cursor()
             
             # 1. Get the total number of documents in the index

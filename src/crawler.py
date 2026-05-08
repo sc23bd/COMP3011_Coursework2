@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
@@ -9,6 +10,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from indexer import PageDocument
+from simhash import compute_simhash, hamming_distance, SimHashIndex
 
 
 @dataclass(slots=True)
@@ -23,11 +25,55 @@ class Crawler:
     Attributes:
         start_url: The initial URL to begin crawling from.
         politeness_window_seconds: The minimum time in seconds to wait between HTTP requests.
+        simhash_tolerance: Maximum Hamming distance for two pages to be considered duplicates.
         logger: A standard Python logger instance for tracking crawl progress.
     """
     start_url: str = "https://quotes.toscrape.com/"
     politeness_window_seconds: int = 6
+    simhash_tolerance: int = 3
     logger: logging.Logger = logging.getLogger(__name__)
+
+    def extract_features(self, html: str) -> list[str]:
+        """
+        Extracts stable structural/content features for near-duplicate detection.
+        Normalizes the DOM by removing volatile elements like pagination and navigation,
+        then produces 3-gram word shingles.
+
+        Complexity Analysis:
+            - Time: O(H) where H is the length of the HTML string.
+            - Space: O(H) to hold the DOM tree and the resulting shingles.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+
+        # 1. Remove volatile or boilerplate regions (pagination, ads, etc.)
+        volatile_selectors = [
+            "nav", "header", "footer", "script", "style", "noscript",
+            ".pagination", ".pager", ".next", ".prev",  # Pagination controls
+            ".ad", ".advertisement", ".sponsor",        # Ads
+            ".timestamp", ".date", ".time",             # Timestamps
+            ".session", ".tracker",                     # Tracking
+            ".header-box", ".tags-box"                  # Known project boilerplates
+        ]
+        
+        for selector in volatile_selectors:
+            for element in soup.select(selector):
+                element.decompose()
+                
+        # 2. Extract normalized text
+        text = " ".join(soup.stripped_strings).lower()
+        
+        # 3. Tokenize
+        tokens = [t for t in re.split(r"\W+", text) if t]
+        
+        # 4. Generate 3-gram shingles
+        shingles = []
+        if len(tokens) < 3:
+            shingles = [" ".join(tokens)] if tokens else []
+        else:
+            for i in range(len(tokens) - 2):
+                shingles.append(f"{tokens[i]} {tokens[i+1]} {tokens[i+2]}")
+                
+        return shingles
 
     def crawl(self) -> list[PageDocument]:
         """
@@ -37,8 +83,16 @@ class Crawler:
         infinite loops. Adheres to the politeness window. Exceptions during
         HTTP requests are caught and logged without aborting the crawl.
         
-        Deduplicates content: If two URLs return the exact same text, only
-        the URL with the shortest string length is kept.
+        Deduplicates content using a scalable Locality-Sensitive Hashing (LSH)
+        pipeline via SimHash. Eliminates O(N^2) pairwise comparisons by mapping
+        fingerprints to partitioned Hamming buckets.
+
+        Complexity Analysis (Deduplication):
+            - Time: O(N * (H + B + C)) where N is the number of documents, H is the
+              time to compute the SimHash, B is the number of LSH blocks, and C is
+              the small subset of retrieved candidates evaluated for exact Hamming distance.
+              This reduces the deduplication bound to approximately O(N).
+            - Space: O(N * B) to store the LSH index buckets and document mappings.
 
         Returns:
             A list of parsed PageDocument instances representing the crawled site.
@@ -48,8 +102,9 @@ class Crawler:
         documents: list[PageDocument] = []
         last_request_time: float | None = None
         
-        # Maps a content hash to the index of the document in the `documents` list
-        content_hashes: dict[int, int] = {}
+        # SimHash Locality-Sensitive Hash Index
+        lsh_index = SimHashIndex(tolerance=self.simhash_tolerance)
+        doc_fingerprints: dict[int, int] = {}
         
         self.logger.info("Starting crawl at %s", self.start_url)
 
@@ -62,15 +117,11 @@ class Crawler:
                 elapsed = time.time() - last_request_time
                 if elapsed < self.politeness_window_seconds:
                     wait_time = self.politeness_window_seconds - elapsed
-                    # self.logger.info("Waiting %.2f seconds before fetching %s", wait_time, url)
                     time.sleep(wait_time)
-
-            # self.logger.info("Fetching %s", url)
             
             try:
                 html = self.fetch(url)
             except requests.exceptions.RequestException as e:
-                # Use standard ANSI red escape codes to ensure errors are highly visible
                 self.logger.error("\033[91mFailed to fetch %s: %s\033[0m", url, e)
                 last_request_time = time.time()
                 visited.add(url)
@@ -79,9 +130,9 @@ class Crawler:
             last_request_time = time.time()
             visited.add(url)
             
-            # Extract text and hash it to prevent indexing duplicated content
             extracted_text = self.extract_text(html)
-            text_hash = hash(extracted_text)
+            features = self.extract_features(html)
+            doc_sig = compute_simhash(features)
             
             doc = PageDocument(
                 url=url,
@@ -90,23 +141,38 @@ class Crawler:
                 tokens=[],
             )
 
-            if text_hash in content_hashes:
-                existing_idx = content_hashes[text_hash]
-                existing_doc = documents[existing_idx]
+            # Check for near-duplicates using O(1) LSH candidate lookup
+            candidates = lsh_index.get_candidates(doc_sig)
+            duplicate_idx = -1
+            
+            # Second-stage exact Hamming distance comparison
+            for cand_idx in candidates:
+                if cand_idx in doc_fingerprints:
+                    if hamming_distance(doc_sig, doc_fingerprints[cand_idx]) <= self.simhash_tolerance:
+                        duplicate_idx = cand_idx
+                        break
+
+            if duplicate_idx != -1:
+                existing_doc = documents[duplicate_idx]
                 
                 if len(url) < len(existing_doc.url):
-                    self.logger.info("Replaced %s with shorter URL %s (Duplicate content)", existing_doc.url, url)
-                    documents[existing_idx] = doc
+                    self.logger.info("Replaced %s with shorter URL %s (Near-Duplicate)", existing_doc.url, url)
+                    documents[duplicate_idx] = doc
+                    # Update index with new fingerprint
+                    lsh_index.remove(duplicate_idx, doc_fingerprints[duplicate_idx])
+                    doc_fingerprints[duplicate_idx] = doc_sig
+                    lsh_index.add(duplicate_idx, doc_sig)
                 else:
-                    self.logger.info("Skipped %s (Duplicate content, keeping %s)", url, existing_doc.url)
+                    self.logger.info("Skipped %s (Near-Duplicate, keeping %s)", url, existing_doc.url)
             else:
                 documents.append(doc)
-                content_hashes[text_hash] = len(documents) - 1
+                doc_idx = len(documents) - 1
+                doc_fingerprints[doc_idx] = doc_sig
+                lsh_index.add(doc_idx, doc_sig)
 
             self.logger.info("Crawled %s (%d unique pages, %d pending in queue)", url, len(documents), len(queue))
 
             links = self.extract_links(html, url)
-            # self.logger.info("Found %d links on %s", len(links), url)
 
             for link in links:
                 if link not in visited and link not in queue:
@@ -138,6 +204,13 @@ class Crawler:
         Extracts valid, internal, absolute URLs from anchor tags in the HTML.
 
         Filters out empty links, anchors ('#'), mailto links, and external domains.
+
+        Complexity Analysis:
+            - Time: O(H + L) where H is the length of the HTML string (parsed by BeautifulSoup)
+              and L is the number of <a> anchor tags found. Validating and parsing
+              each link is O(1).
+            - Space: O(H + L_valid) to hold the DOM tree in memory and store the
+              resulting list of valid links.
 
         Args:
             html: The raw HTML content to parse.
