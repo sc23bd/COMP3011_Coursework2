@@ -26,7 +26,7 @@ class Crawler:
         logger: A standard Python logger instance for tracking crawl progress.
     """
     start_url: str = "https://quotes.toscrape.com/"
-    politeness_window_seconds: int = 1
+    politeness_window_seconds: int = 6
     logger: logging.Logger = logging.getLogger(__name__)
 
     def crawl(self) -> list[PageDocument]:
