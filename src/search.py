@@ -39,6 +39,14 @@ class SearchEngine:
         Executes a fresh crawl and reconstructs the index from scratch.
         
         Saves the resulting index out to disk automatically upon completion.
+
+        Complexity Analysis:
+            - Time: O(C + I + S) where C is the time to crawl (O(N^2 * W) due to deduplication),
+              I is the time to index (O(N * W)), and S is the time to save to SQLite. Overall
+              dominated by the crawling phase.
+            - Space: O(N * W) where N is the number of documents and W is the average
+              number of unique words per document, representing the in-memory footprint
+              of the `InvertedIndex` before saving to disk.
         """
         self.data_dir.mkdir(parents=True, exist_ok=True)
         crawler = Crawler()
@@ -181,6 +189,18 @@ class SearchEngine:
 
         Results are ordered descending by their TF-IDF score.
         TF-IDF = (Term Frequency) * log(Total Documents / Document Frequency)
+
+        Complexity Analysis:
+            - Time: O(Q + db_search + R * log R) where:
+                - Q is the number of query terms (normalization time).
+                - db_search is the time taken by SQLite to execute the relational joins
+                  across `pages`, `occurrences`, and `terms` tables. With indexes, this is
+                  approximately O(Q * D_t) where D_t is the average number of documents
+                  containing a specific term.
+                - R is the number of matching documents that contain *all* query terms.
+                  Python sorts this final list of valid pages, taking O(R * log R).
+            - Space: O(R) where R is the number of matching documents stored in memory
+              to perform the sorting and final filtering.
 
         Args:
             query: A string containing one or more words.

@@ -93,6 +93,14 @@ class Indexer:
         """
         Tokenizes a single PageDocument and merges its terms into the index.
 
+        Complexity Analysis:
+            - Time: O(W) where W is the number of tokens (words) in the document.
+              Iterating over the tokens, normalizing them, and inserting/updating
+              the nested dictionary all execute in amortized O(1) time per token.
+            - Space: O(U) where U is the number of *unique* terms in the document,
+              as they are added to the dictionary. The list of positions appended to
+              grows linearly with W.
+
         Args:
             document: The PageDocument to index.
         """
@@ -111,6 +119,13 @@ class Indexer:
     def build(self, documents: list[PageDocument]) -> InvertedIndex:
         """
         Clears the current index and builds a new one from a list of documents.
+
+        Complexity Analysis:
+            - Time: O(N * W_avg) where N is the total number of documents and
+              W_avg is the average number of words per document.
+            - Space: O(V * D_avg) where V is the total vocabulary size (unique terms
+              across all documents) and D_avg is the average number of documents
+              a term appears in.
 
         Args:
             documents: A list of PageDocuments gathered by the Crawler.
