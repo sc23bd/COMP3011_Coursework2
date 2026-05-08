@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from crawler import Crawler
@@ -68,7 +69,7 @@ class SearchEngine:
             return False
 
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with closing(sqlite3.connect(self.db_path)) as conn:
                 conn.execute("SELECT 1 FROM pages LIMIT 1")
             self.is_loaded = True
             return True
@@ -84,52 +85,53 @@ class SearchEngine:
         if self.db_path.exists():
             self.db_path.unlink()
             
-        with sqlite3.connect(self.db_path, timeout=10.0) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("""
-                CREATE TABLE pages (
-                    id INTEGER PRIMARY KEY,
-                    url TEXT UNIQUE
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE terms (
-                    id INTEGER PRIMARY KEY,
-                    term TEXT UNIQUE
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE occurrences (
-                    term_id INTEGER,
-                    page_id INTEGER,
-                    frequency INTEGER,
-                    positions TEXT,
-                    FOREIGN KEY(term_id) REFERENCES terms(id),
-                    FOREIGN KEY(page_id) REFERENCES pages(id)
-                )
-            """)
-            
-            cursor = conn.cursor()
-            
-            urls = {url for pages in self.indexer.index.values() for url in pages.keys()}
-            url_to_id = {}
-            for url in urls:
-                cursor.execute("INSERT INTO pages (url) VALUES (?)", (url,))
-                url_to_id[url] = cursor.lastrowid
-                
-            for term, pages in self.indexer.index.items():
-                cursor.execute("INSERT INTO terms (term) VALUES (?)", (term,))
-                term_id = cursor.lastrowid
-                for url, stats in pages.items():
-                    page_id = url_to_id[url]
-                    cursor.execute(
-                        "INSERT INTO occurrences (term_id, page_id, frequency, positions) VALUES (?, ?, ?, ?)",
-                        (term_id, page_id, stats.frequency, json.dumps(stats.positions))
+        with closing(sqlite3.connect(self.db_path, timeout=10.0)) as conn:
+            with conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("""
+                    CREATE TABLE pages (
+                        id INTEGER PRIMARY KEY,
+                        url TEXT UNIQUE
                     )
-            
-            conn.execute("CREATE INDEX idx_occurrences_term ON occurrences(term_id)")
-            conn.execute("CREATE INDEX idx_occurrences_page ON occurrences(page_id)")
-            conn.execute("CREATE INDEX idx_terms_term ON terms(term)")
+                """)
+                conn.execute("""
+                    CREATE TABLE terms (
+                        id INTEGER PRIMARY KEY,
+                        term TEXT UNIQUE
+                    )
+                """)
+                conn.execute("""
+                    CREATE TABLE occurrences (
+                        term_id INTEGER,
+                        page_id INTEGER,
+                        frequency INTEGER,
+                        positions TEXT,
+                        FOREIGN KEY(term_id) REFERENCES terms(id),
+                        FOREIGN KEY(page_id) REFERENCES pages(id)
+                    )
+                """)
+                
+                cursor = conn.cursor()
+                
+                urls = {url for pages in self.indexer.index.values() for url in pages.keys()}
+                url_to_id = {}
+                for url in urls:
+                    cursor.execute("INSERT INTO pages (url) VALUES (?)", (url,))
+                    url_to_id[url] = cursor.lastrowid
+                    
+                for term, pages in self.indexer.index.items():
+                    cursor.execute("INSERT INTO terms (term) VALUES (?)", (term,))
+                    term_id = cursor.lastrowid
+                    for url, stats in pages.items():
+                        page_id = url_to_id[url]
+                        cursor.execute(
+                            "INSERT INTO occurrences (term_id, page_id, frequency, positions) VALUES (?, ?, ?, ?)",
+                            (term_id, page_id, stats.frequency, json.dumps(stats.positions))
+                        )
+                
+                conn.execute("CREATE INDEX idx_occurrences_term ON occurrences(term_id)")
+                conn.execute("CREATE INDEX idx_occurrences_page ON occurrences(page_id)")
+                conn.execute("CREATE INDEX idx_terms_term ON terms(term)")
 
     def print_term(self, term: str) -> None:
         """
@@ -145,7 +147,7 @@ class SearchEngine:
             print(f"No matches for '{term}' (It is a stop word or invalid).")
             return
         
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn:
             cursor = conn.cursor()
             
             cursor.execute("SELECT COUNT(*) FROM pages")
@@ -215,7 +217,7 @@ class SearchEngine:
             return []
 
         # Connect with a timeout to handle high concurrency during benchmarks
-        with sqlite3.connect(self.db_path, timeout=10.0) as conn:
+        with closing(sqlite3.connect(self.db_path, timeout=10.0)) as conn:
             cursor = conn.cursor()
             
             # 1. Get the total number of documents in the index
