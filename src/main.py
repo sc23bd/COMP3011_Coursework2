@@ -36,12 +36,18 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "load":
         if not engine.load_index():
             return 1
-    elif command == "print" and len(args) > 1:
+    elif command == "print":
+        if len(args) == 1:
+            print("Usage: print <term>")
+            return 1
         if not engine.load_index():
             return 1
         for term in args[1:]:
             engine.print_term(term)
-    elif command == "find" and len(args) > 1:
+    elif command == "find":
+        if len(args) == 1:
+            print("Usage: find <query>")
+            return 1
         if not engine.load_index():
             return 1
             
@@ -109,14 +115,21 @@ def run_interactive(engine: SearchEngine) -> int:
             if engine.load_index():
                 print("Index loaded.")
             continue
-        if command == "print" and len(parts) > 1:
+        if command == "print":
+            if len(parts) == 1:
+                print("Usage: print <term> (e.g., 'print love')")
+                continue
             if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
             for term in parts[1:]:
                 engine.print_term(term)
             continue
-        if command == "find" and len(parts) > 1:
+            
+        if command == "find":
+            if len(parts) == 1:
+                print("Usage: find <query> (e.g., 'find love quotes')")
+                continue
             if not engine.is_loaded:
                 print("Error: Index is empty. Please run 'load' or 'build' first.")
                 continue
